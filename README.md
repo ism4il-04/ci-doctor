@@ -74,8 +74,10 @@ Personal access tokens → Fine-grained tokens.
 - **Repository access**: only the repositories you want to diagnose.
 - **Permissions**: `Actions: Read-only` and `Contents: Read-only`. Nothing else.
 
-CI-Doctor reads the token from the `GITHUB_TOKEN` environment variable. For local use,
-you can also copy `.env.example` to `.env`; `.env` is git-ignored. The token is never
+CI-Doctor reads the token from the `GITHUB_TOKEN` environment variable. You can also
+copy `.env.example` to `.env` in the CI-Doctor folder (git-ignored). The server finds
+that file even when an MCP client starts it from another project, so the token never
+has to appear in your MCP configuration. A real environment variable wins over `.env`. The token is never
 logged: `Settings.__repr__` hides it, and it is not forwarded when GitHub redirects log
 downloads to its storage host.
 
@@ -83,11 +85,13 @@ downloads to its storage host.
 
 ### Claude Code
 
+With the token in CI-Doctor's `.env`:
+
 ```bash
-claude mcp add ci-doctor --scope user \
-  -e GITHUB_TOKEN=github_pat_xxx \
-  -- /absolute/path/to/ci-doctor/.venv/bin/ci-doctor
+claude mcp add ci-doctor --scope user -- /absolute/path/to/ci-doctor/.venv/bin/ci-doctor
 ```
+
+Or pass it explicitly with `-e GITHUB_TOKEN=github_pat_xxx` before `--`.
 
 On Windows the command is `C:\path\to\ci-doctor\.venv\Scripts\ci-doctor.exe`.
 Check the connection with `/mcp` inside Claude Code.
@@ -95,14 +99,13 @@ Check the connection with `/mcp` inside Claude Code.
 ### Claude Desktop
 
 Add this to `claude_desktop_config.json` (Settings → Developer → Edit config), then
-restart Claude Desktop:
+restart Claude Desktop. Add `"env": { "GITHUB_TOKEN": "..." }` if you do not use `.env`:
 
 ```json
 {
   "mcpServers": {
     "ci-doctor": {
-      "command": "/absolute/path/to/ci-doctor/.venv/bin/ci-doctor",
-      "env": { "GITHUB_TOKEN": "github_pat_xxx" }
+      "command": "/absolute/path/to/ci-doctor/.venv/bin/ci-doctor"
     }
   }
 }
