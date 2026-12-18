@@ -1,0 +1,59 @@
+# Deliberately failing pipeline, used to demonstrate CI-Doctor.
+# It only runs when triggered by hand (Actions tab > "Demo (failing on purpose)").
+name: Demo (failing on purpose)
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Which failure to reproduce
+        type: choice
+        default: all
+        options: [all, failing-test, missing-dependency, flaky-test]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: demo
+
+jobs:
+  failing-test:
+    if: inputs.scenario == 'all' || inputs.scenario == 'failing-test'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run pricing tests
+        run: pytest tests/test_pricing.py -v
+
+  missing-dependency:
+    if: inputs.scenario == 'all' || inputs.scenario == 'missing-dependency'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run report tests
+        run: pytest tests/test_report.py -v
+
+  flaky-test:
+    if: inputs.scenario == 'all' || inputs.scenario == 'flaky-test'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run inventory tests
+        run: pytest tests/test_inventory.py -v
