@@ -15,10 +15,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from ci_doctor.classify import FailureClassification
 from ci_doctor.config import load_settings
 from ci_doctor.errors import CIDoctorError
 from ci_doctor.github_client import GitHubClient
 from ci_doctor.models import FailureSummary, Job, LogExcerpt, WorkflowRun
+from ci_doctor.prompts import DIAGNOSIS_GUIDE, diagnosis_prompt
 from ci_doctor.service import CIDoctor
 
 P = ParamSpec("P")
@@ -26,9 +28,10 @@ R = TypeVar("R")
 
 INSTRUCTIONS = """\
 CI-Doctor reads GitHub Actions results to explain why a CI pipeline failed.
-Typical flow: list_failed_runs -> summarize_failure(run_id). Use get_failed_jobs and
-get_job_logs to dig deeper (e.g. a larger max_lines). Logs are already truncated
-around errors and secrets are masked. Base every conclusion on the log excerpt."""
+Typical flow: list_failed_runs -> summarize_failure(run_id) -> classify_failure(run_id).
+Use get_failed_jobs and get_job_logs to dig deeper (e.g. a larger max_lines). Logs are
+already truncated around errors and secrets are masked. Base every conclusion on the
+log excerpt. The resource ci-doctor://guide/diagnosis describes the expected answer."""
 
 # GitHub owner/repo names: letters, digits, '-', '_' and '.'. The pattern also
 # blocks path injection such as '../' in the URL we build.
@@ -129,6 +132,34 @@ def create_server(
         why a build failed.
         """
         return await get_doctor().summarize_failure(owner, repo, run_id)
+
+    @server.tool(annotations=READ_ONLY)
+    @_report_errors
+    async def classify_failure(owner: Owner, repo: Repo, run_id: RunId) -> FailureClassification:
+        """Give a first, rule-based category for a failed run, with evidence.
+
+        Categories: test_failure, flaky_test_suspected, compilation_error,
+        missing_dependency, lint_or_format, timeout, infrastructure, unknown.
+        Also checks recent runs of the same workflow and branch: if the same commit
+        passed elsewhere, the failure is flagged as a suspected flaky test. Treat the
+        result as a hint to confirm with the log, not as the final diagnosis.
+        """
+        return await get_doctor().classify_failure(owner, repo, run_id)
+
+    @server.prompt(title="Diagnose a CI failure")
+    def diagnose_ci_failure(owner: str, repo: str, run_id: str = "") -> str:
+        """Guided diagnosis: probable cause, file and line, fix, confidence level."""
+        return diagnosis_prompt(owner, repo, run_id)
+
+    @server.resource(
+        "ci-doctor://guide/diagnosis",
+        name="diagnosis-guide",
+        title="CI diagnosis guide",
+        mime_type="text/markdown",
+    )
+    def diagnosis_guide() -> str:
+        """Method and answer format for a CI failure diagnosis."""
+        return DIAGNOSIS_GUIDE
 
     return server
 

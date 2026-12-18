@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+from ci_doctor.classify import FailureClassification, classify_log, combine, detect_flakiness
 from ci_doctor.errors import CIDoctorError
 from ci_doctor.github_client import GitHubClient
 from ci_doctor.logs import truncate_log
@@ -12,6 +13,7 @@ from ci_doctor.redact import redact_secrets
 
 SUMMARY_MAX_JOBS = 3
 SUMMARY_MAX_LINES = 150
+HISTORY_SIZE = 20
 
 
 class CIDoctor:
@@ -63,6 +65,16 @@ class CIDoctor:
             failed_jobs=list(failures),
             note=_summary_note(run, failed),
         )
+
+    async def classify_failure(self, owner: str, repo: str, run_id: int) -> FailureClassification:
+        """Rule-based category of the failure, checked against recent runs for flakiness."""
+        summary = await self.summarize_failure(owner, repo, run_id)
+        run = summary.run
+        history = await self.github.list_runs(
+            owner, repo, limit=HISTORY_SIZE, branch=run.branch, workflow_id=run.workflow_id
+        )
+        logs = "\n".join(f.log.text for f in summary.failed_jobs if f.log)
+        return combine(run, classify_log(logs), detect_flakiness(run, history))
 
     async def _job_failure(self, owner: str, repo: str, job: Job) -> JobFailure:
         # One unreadable log (expired, forbidden) must not hide the other jobs.

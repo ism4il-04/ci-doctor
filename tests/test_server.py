@@ -76,6 +76,7 @@ async def test_tools_are_listed_with_descriptions_and_read_only_hint(mcp: Agent)
         "get_failed_jobs",
         "get_job_logs",
         "summarize_failure",
+        "classify_failure",
     } <= tools.keys()
     for tool in tools.values():
         assert tool.description and len(tool.description) > 50
@@ -262,3 +263,72 @@ def test_main_runs_the_stdio_server(monkeypatch: pytest.MonkeyPatch):
     server_module.main()
 
     assert calls == ["ci-doctor"]
+
+
+# ---------------------------------------------------------------- classify_failure
+
+
+def _mock_failed_run(gh_api: respx.MockRouter, log: str, history: list[dict[str, Any]]) -> None:
+    gh_api.get(f"{RUNS}/1001").respond(json=make_run(1001, head_sha="abc1234"))
+    gh_api.get(f"{RUNS}/1001/jobs").respond(json=jobs_page(make_job(2)))
+    gh_api.get("/repos/octo/app/actions/jobs/2/logs").respond(text=log)
+    gh_api.get("/repos/octo/app/actions/workflows/42/runs").respond(json=runs_page(*history))
+
+
+async def test_classify_failure_from_log(mcp: Agent, gh_api: respx.MockRouter):
+    _mock_failed_run(gh_api, LOG, history=[make_run(1001, head_sha="abc1234")])
+
+    result = result_of(await call(mcp, "classify_failure", owner="octo", repo="app", run_id=1001))
+
+    assert result["category"] == "test_failure"
+    assert result["confidence"] == "high"
+    assert result["failing_tests"] == ["tests/test_auth.py::test_login_rejects_bad_password"]
+    assert result["flakiness"] is None
+    history_request = gh_api.calls.last.request
+    assert history_request.url.params["branch"] == "main"
+
+
+async def test_classify_failure_flags_flaky_test(mcp: Agent, gh_api: respx.MockRouter):
+    history = [
+        make_run(1001, head_sha="abc1234"),
+        make_run(1000, head_sha="abc1234", conclusion="success"),
+    ]
+    _mock_failed_run(gh_api, LOG, history)
+
+    result = result_of(await call(mcp, "classify_failure", owner="octo", repo="app", run_id=1001))
+
+    assert result["category"] == "flaky_test_suspected"
+    assert result["flakiness"]["strong"] is True
+    assert result["flakiness"]["related_runs"] == [1000]
+
+
+# ---------------------------------------------------------------- prompt & resource
+
+
+async def test_diagnosis_prompt(make_client: Callable[[], GitHubClient]):
+    async with Client(create_server(make_client)) as client:
+        prompts = (await client.list_prompts()).prompts
+        prompt = await client.get_prompt(
+            "diagnose_ci_failure", {"owner": "octo", "repo": "app", "run_id": "1001"}
+        )
+
+    assert [p.name for p in prompts] == ["diagnose_ci_failure"]
+    text = prompt.messages[0].content.text  # type: ignore[union-attr]
+    assert "run 1001 of the GitHub repository octo/app" in text
+    assert "**Confidence**" in text
+
+
+async def test_diagnosis_prompt_without_run_id(make_client: Callable[[], GitHubClient]):
+    async with Client(create_server(make_client)) as client:
+        prompt = await client.get_prompt("diagnose_ci_failure", {"owner": "o", "repo": "r"})
+
+    assert "the most recent failed run" in prompt.messages[0].content.text  # type: ignore[union-attr]
+
+
+async def test_diagnosis_guide_resource(make_client: Callable[[], GitHubClient]):
+    async with Client(create_server(make_client)) as client:
+        resources = (await client.list_resources()).resources
+        content = await client.read_resource("ci-doctor://guide/diagnosis")
+
+    assert [str(r.uri) for r in resources] == ["ci-doctor://guide/diagnosis"]
+    assert "## Answer format" in content.contents[0].text  # type: ignore[union-attr]
