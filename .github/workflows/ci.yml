@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint & format (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check --output-format=github .
+      - run: ruff format --check .
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      # Coverage threshold (80%) is enforced by pytest-cov, see pyproject.toml.
+      - run: pytest --cov-report=xml --junitxml=junit.xml
+      - name: Coverage total
+        if: matrix.python-version == '3.13'
+        run: |
+          total=$(coverage report --format=total)
+          echo "$total" > coverage-total.txt
+          echo "### Coverage: ${total}%" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.python-version == '3.13'
+        with:
+          name: test-reports
+          path: |
+            coverage.xml
+            coverage-total.txt
+            junit.xml
+
+  coverage-badge:
+    name: Publish coverage badge
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # only this job may push, and only to the 'badges' branch
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-reports
+      - name: Write shields.io endpoint JSON to the badges branch
+        run: |
+          total=$(cat coverage-total.txt)
+          if   [ "$total" -ge 90 ]; then color=brightgreen
+          elif [ "$total" -ge 80 ]; then color=green
+          elif [ "$total" -ge 60 ]; then color=yellow
+          else color=red; fi
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin badges; then
+            git worktree add badges-wt FETCH_HEAD
+            git -C badges-wt switch -c badges
+          else
+            git worktree add --orphan -b badges badges-wt
+          fi
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' \
+            "$total" "$color" > badges-wt/coverage.json
+          cd badges-wt
+          git add coverage.json
+          git diff --cached --quiet || git commit -m "Update coverage badge: ${total}%"
+          git push origin badges

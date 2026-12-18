@@ -25,3 +25,5 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+junit.xml
+coverage-total.txt
