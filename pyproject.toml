@@ -13,6 +13,8 @@ authors = [{ name = "Ismail Lyamani" }]
 dependencies = [
     "mcp>=2.3,<3",
     "httpx>=0.28",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
