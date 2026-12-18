@@ -103,3 +103,33 @@ class Job(BaseModel):
             runner_name=data.get("runner_name"),
             failed_step=failed_step,
         )
+
+
+class LogExcerpt(BaseModel):
+    """The useful part of a job log, with secrets masked."""
+
+    job_id: int
+    total_lines: int = Field(description="Number of lines in the full log.")
+    kept_lines: int = Field(description="Number of log lines kept in `text`.")
+    truncated: bool
+    matched_keywords: list[str] = Field(description="Kinds of error markers found in the log.")
+    error_lines: list[int] = Field(description="1-based line numbers of error markers.")
+    secrets_redacted: int = Field(description="How many secrets were masked.")
+    text: str
+
+
+class JobFailure(BaseModel):
+    """A failed job and the relevant excerpt of its log."""
+
+    job: Job
+    log: LogExcerpt | None = None
+    log_error: str | None = Field(None, description="Why the log could not be fetched, if so.")
+
+
+class FailureSummary(BaseModel):
+    """Everything an agent needs to diagnose a failed run."""
+
+    run: WorkflowRun
+    total_jobs: int
+    failed_jobs: list[JobFailure]
+    note: str | None = None
